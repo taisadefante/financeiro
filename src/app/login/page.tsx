@@ -17,7 +17,7 @@ export default function LoginPage() {
       setErro("");
       if (cadastro) await createUserWithEmailAndPassword(auth, email, senha);
       else await signInWithEmailAndPassword(auth, email, senha);
-      router.push("/dashboard");
+      router.push("/painel");
     } catch {
       setErro("Não foi possível acessar. Confira e-mail, senha ou crie uma conta.");
     }

@@ -364,14 +364,24 @@ export default function Relatorios() {
                   </thead>
 
                   <tbody>
-                    <LinhaTitulo titulo="DESPESAS" />
+                    <LinhaTitulo
+                      titulo="DESPESAS"
+                      classe="linha-titulo-despesas"
+                    />
 
                     {despesasPorCategoria.length > 0 ? (
                       despesasPorCategoria.map((linha) => (
-                        <LinhaValores key={`despesa-${linha.nome}`} linha={linha} />
+                        <LinhaValores
+                          key={`despesa-${linha.nome}`}
+                          linha={linha}
+                          classe="linha-valores-despesas"
+                        />
                       ))
                     ) : (
-                      <LinhaVazia texto="Nenhuma despesa encontrada neste ano." />
+                      <LinhaVazia
+                        texto="Nenhuma despesa encontrada neste ano."
+                        classe="linha-valores-despesas"
+                      />
                     )}
 
                     <LinhaTotal
@@ -382,14 +392,24 @@ export default function Relatorios() {
                     />
 
                     <LinhaEspaco />
-                    <LinhaTitulo titulo="CARTÕES" />
+                    <LinhaTitulo
+                      titulo="CARTÕES"
+                      classe="linha-titulo-cartoes"
+                    />
 
                     {cartoesPorNome.length > 0 ? (
                       cartoesPorNome.map((linha) => (
-                        <LinhaValores key={`cartao-${linha.nome}`} linha={linha} />
+                        <LinhaValores
+                          key={`cartao-${linha.nome}`}
+                          linha={linha}
+                          classe="linha-valores-cartoes"
+                        />
                       ))
                     ) : (
-                      <LinhaVazia texto="Nenhum lançamento de cartão encontrado neste ano." />
+                      <LinhaVazia
+                        texto="Nenhum lançamento de cartão encontrado neste ano."
+                        classe="linha-valores-cartoes"
+                      />
                     )}
 
                     <LinhaTotal
@@ -407,14 +427,24 @@ export default function Relatorios() {
                     />
 
                     <LinhaEspaco />
-                    <LinhaTitulo titulo="RECEITAS / VALORES QUE ENTRARAM" />
+                    <LinhaTitulo
+                      titulo="RECEITAS / VALORES QUE ENTRARAM"
+                      classe="linha-titulo-receitas"
+                    />
 
                     {receitasPorCategoria.length > 0 ? (
                       receitasPorCategoria.map((linha) => (
-                        <LinhaValores key={`receita-${linha.nome}`} linha={linha} />
+                        <LinhaValores
+                          key={`receita-${linha.nome}`}
+                          linha={linha}
+                          classe="linha-valores-receitas"
+                        />
                       ))
                     ) : (
-                      <LinhaVazia texto="Nenhuma receita encontrada neste ano." />
+                      <LinhaVazia
+                        texto="Nenhuma receita encontrada neste ano."
+                        classe="linha-valores-receitas"
+                      />
                     )}
 
                     <LinhaTotal
@@ -427,9 +457,16 @@ export default function Relatorios() {
                     {poupancaPorCategoria.length > 0 && (
                       <>
                         <LinhaEspaco />
-                        <LinhaTitulo titulo="VALORES GUARDADOS" />
+                        <LinhaTitulo
+                          titulo="VALORES GUARDADOS"
+                          classe="linha-titulo-poupanca"
+                        />
                         {poupancaPorCategoria.map((linha) => (
-                          <LinhaValores key={`poupanca-${linha.nome}`} linha={linha} />
+                          <LinhaValores
+                            key={`poupanca-${linha.nome}`}
+                            linha={linha}
+                            classe="linha-valores-poupanca"
+                          />
                         ))}
                         <LinhaTotal
                           titulo="TOTAL GUARDADO"
@@ -467,7 +504,7 @@ export default function Relatorios() {
         </div>
       </div>
 
-      <style jsx>{`
+      <style jsx global>{`
         .relatorio-table {
           min-width: 1500px;
           font-size: 0.9rem;
@@ -512,35 +549,161 @@ export default function Relatorios() {
         }
 
         .linha-titulo td {
-          background: #eef2f7 !important;
-          font-weight: 800 !important;
-          color: #344054;
-          letter-spacing: 0.02em;
+          padding-top: 0.95rem;
+          padding-bottom: 0.95rem;
+          font-weight: 900 !important;
+          letter-spacing: 0.035em;
+          border-top-width: 2px;
+          border-bottom-width: 2px;
+        }
+
+        .linha-titulo-despesas td {
+          background: #dc2626 !important;
+          color: #ffffff !important;
+          border-color: #b91c1c !important;
+        }
+
+        .linha-valores-despesas td {
+          background: #fef2f2 !important;
+          color: #7f1d1d;
+        }
+
+        .linha-valores-despesas:nth-child(even) td {
+          background: #fee2e2 !important;
+        }
+
+        .linha-valores-despesas td:first-child {
+          background: #fef2f2 !important;
+          color: #7f1d1d;
+          border-left: 5px solid #dc2626;
         }
 
         .linha-subtotal-despesas td {
-          background: #fff7cc !important;
-          font-weight: 700 !important;
+          background: #fecaca !important;
+          color: #7f1d1d;
+          font-weight: 800 !important;
+          border-color: #fca5a5 !important;
+        }
+
+        .linha-subtotal-despesas td:first-child {
+          background: #fecaca !important;
+          color: #7f1d1d;
+          border-left: 5px solid #dc2626;
+        }
+
+        .linha-titulo-cartoes td {
+          background: #d97706 !important;
+          color: #ffffff !important;
+          border-color: #b45309 !important;
+        }
+
+        .linha-valores-cartoes td {
+          background: #fffbeb !important;
+          color: #78350f;
+        }
+
+        .linha-valores-cartoes:nth-child(even) td {
+          background: #fef3c7 !important;
+        }
+
+        .linha-valores-cartoes td:first-child {
+          background: #fffbeb !important;
+          color: #78350f;
+          border-left: 5px solid #f59e0b;
         }
 
         .linha-total-cartoes td {
           background: #fde68a !important;
+          color: #78350f;
           font-weight: 800 !important;
+          border-color: #fcd34d !important;
+        }
+
+        .linha-total-cartoes td:first-child {
+          background: #fde68a !important;
+          color: #78350f;
+          border-left: 5px solid #d97706;
         }
 
         .linha-total-despesas td {
-          background: #fff200 !important;
-          font-weight: 800 !important;
+          background: #b91c1c !important;
+          color: #ffffff !important;
+          font-weight: 900 !important;
+          border-color: #991b1b !important;
+        }
+
+        .linha-total-despesas td:first-child {
+          background: #b91c1c !important;
+          color: #ffffff !important;
+          border-left: 5px solid #7f1d1d;
+        }
+
+        .linha-titulo-receitas td {
+          background: #16a34a !important;
+          color: #ffffff !important;
+          border-color: #15803d !important;
+        }
+
+        .linha-valores-receitas td {
+          background: #f0fdf4 !important;
+          color: #14532d;
+        }
+
+        .linha-valores-receitas:nth-child(even) td {
+          background: #dcfce7 !important;
+        }
+
+        .linha-valores-receitas td:first-child {
+          background: #f0fdf4 !important;
+          color: #14532d;
+          border-left: 5px solid #16a34a;
         }
 
         .linha-total-receitas td {
-          background: #d1fadf !important;
-          font-weight: 800 !important;
+          background: #15803d !important;
+          color: #ffffff !important;
+          font-weight: 900 !important;
+          border-color: #166534 !important;
+        }
+
+        .linha-total-receitas td:first-child {
+          background: #15803d !important;
+          color: #ffffff !important;
+          border-left: 5px solid #14532d;
+        }
+
+        .linha-titulo-poupanca td {
+          background: #2563eb !important;
+          color: #ffffff !important;
+          border-color: #1d4ed8 !important;
+        }
+
+        .linha-valores-poupanca td {
+          background: #eff6ff !important;
+          color: #1e3a8a;
+        }
+
+        .linha-valores-poupanca:nth-child(even) td {
+          background: #dbeafe !important;
+        }
+
+        .linha-valores-poupanca td:first-child {
+          background: #eff6ff !important;
+          color: #1e3a8a;
+          border-left: 5px solid #2563eb;
         }
 
         .linha-total-poupanca td {
-          background: #dbeafe !important;
-          font-weight: 800 !important;
+          background: #1d4ed8 !important;
+          color: #ffffff !important;
+          font-weight: 900 !important;
+          border-color: #1e40af !important;
+        }
+
+        .linha-total-poupanca td:first-child {
+          background: #1d4ed8 !important;
+          color: #ffffff !important;
+          border-left: 5px solid #1e3a8a;
         }
 
         .linha-saldo td {
@@ -605,17 +768,29 @@ function ResumoCard({
   );
 }
 
-function LinhaTitulo({ titulo }: { titulo: string }) {
+function LinhaTitulo({
+  titulo,
+  classe,
+}: {
+  titulo: string;
+  classe: string;
+}) {
   return (
-    <tr className="linha-titulo">
+    <tr className={`linha-titulo ${classe}`}>
       <td colSpan={14}>{titulo}</td>
     </tr>
   );
 }
 
-function LinhaValores({ linha }: { linha: LinhaRelatorio }) {
+function LinhaValores({
+  linha,
+  classe,
+}: {
+  linha: LinhaRelatorio;
+  classe: string;
+}) {
   return (
-    <tr>
+    <tr className={classe}>
       <td>{linha.nome}</td>
       {linha.valores.map((valor, indice) => (
         <td key={`${linha.nome}-${indice}`} className="text-end">
@@ -651,9 +826,15 @@ function LinhaTotal({
   );
 }
 
-function LinhaVazia({ texto }: { texto: string }) {
+function LinhaVazia({
+  texto,
+  classe,
+}: {
+  texto: string;
+  classe: string;
+}) {
   return (
-    <tr>
+    <tr className={classe}>
       <td colSpan={14} className="text-center text-secondary py-4">
         {texto}
       </td>
