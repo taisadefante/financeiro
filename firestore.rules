@@ -1,0 +1,54 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function autenticado() {
+      return request.auth != null;
+    }
+
+    function donoNovo() {
+      return autenticado() &&
+        request.resource.data.userId == request.auth.uid;
+    }
+
+    function donoAtual() {
+      return autenticado() &&
+        resource.data.userId == request.auth.uid;
+    }
+
+    match /categorias/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+
+    match /contas/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+
+    match /cartoes/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+
+    match /lancamentos/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+
+    match /movimentacoes/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+
+    match /faturas/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+
+    match /metas/{id} {
+      allow create: if donoNovo();
+      allow read, update, delete: if donoAtual();
+    }
+  }
+}
