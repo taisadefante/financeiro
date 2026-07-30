@@ -4,9 +4,7 @@ import LayoutApp from "@/components/LayoutApp";
 import { useAuth } from "@/components/AuthProvider";
 import { db } from "@/lib/firebase";
 import {
-  calcularFaturaCartao,
   calcularLimiteDisponivel,
-  pagarFatura,
 } from "@/lib/financeiro";
 import { Cartao, Categoria, ContaCorrente, Lancamento } from "@/lib/types";
 import { mesAtual, moeda, hoje } from "@/lib/utils";
@@ -20,6 +18,7 @@ import {
   setDoc,
   updateDoc,
   where,
+  writeBatch,
 } from "firebase/firestore";
 import {
   Ban,
@@ -63,6 +62,11 @@ type LancamentoCartao = Lancamento & {
   competencia?: string;
   dataCompra?: string;
   grupoParcelamento?: string;
+  partePaga?: boolean;
+  dataPagamento?: string;
+  contaPagamentoId?: string;
+  contaPagamentoNome?: string;
+  formaPagamento?: string;
 };
 
 export default function CartoesPage() {
@@ -227,6 +231,26 @@ export default function CartoesPage() {
         0,
       ),
     [lancamentosDoCartao],
+  );
+
+  const lancamentosFaturaAberta = useMemo(() => {
+    if (!modalPagar) return [];
+
+    return obterLancamentosFaturaAberta(
+      modalPagar.id,
+      lancamentos,
+      mes,
+    );
+  }, [modalPagar, lancamentos, mes]);
+
+  const totalFaturaAberta = useMemo(
+    () =>
+      lancamentosFaturaAberta.reduce(
+        (total, lancamento) =>
+          total + Number(lancamento.valor || 0),
+        0,
+      ),
+    [lancamentosFaturaAberta],
   );
 
   const lancamentosGlobaisFiltrados = useMemo(() => {
@@ -772,27 +796,188 @@ export default function CartoesPage() {
 
   async function confirmarPagamentoFatura(e: FormEvent) {
     e.preventDefault();
-    if (!user || !modalPagar) return;
 
-    const conta = contas.find((item) => item.id === contaPagamentoId);
-    if (!conta) return alert("Selecione a conta.");
+    if (!user || !modalPagar || salvando) {
+      return;
+    }
+
+    const conta = contas.find(
+      (item) => item.id === contaPagamentoId,
+    );
+
+    if (!conta) {
+      alert("Selecione a conta usada no pagamento.");
+      return;
+    }
+
+    const itensDaFatura =
+      obterLancamentosFaturaAberta(
+        modalPagar.id,
+        lancamentos,
+        mes,
+      );
+
+    const valorDaFatura =
+      itensDaFatura.reduce(
+        (total, lancamento) =>
+          total +
+          Number(lancamento.valor || 0),
+        0,
+      );
+
+    if (
+      itensDaFatura.length === 0 ||
+      valorDaFatura <= 0
+    ) {
+      alert(
+        `Não há fatura em aberto para ${formatarCompetencia(
+          mes,
+        )}.`,
+      );
+      return;
+    }
+
+    const confirmar = window.confirm(
+      `Confirmar o pagamento da fatura de ${modalPagar.nome} no valor de ${moeda(
+        valorDaFatura,
+      )}?`,
+    );
+
+    if (!confirmar) return;
 
     setSalvando(true);
 
     try {
-      await pagarFatura({
+      const agora =
+        new Date().toISOString();
+
+      const dataPagamento =
+        hoje();
+
+      const batch = writeBatch(db);
+
+      /*
+       * A movimentação e todos os lançamentos são
+       * gravados no mesmo batch. Assim, a fatura
+       * não fica parcialmente paga se ocorrer erro.
+       */
+      const movimentacaoRef = doc(
+        collection(
+          db,
+          "movimentacoes",
+        ),
+      );
+
+      batch.set(movimentacaoRef, {
         userId: user.uid,
-        cartao: modalPagar,
-        conta,
-        lancamentos,
-        mes,
-        dataPagamento: hoje(),
+
+        tipo: "saida",
+        origem: "pagamento_fatura",
+        categoriaMovimentacao:
+          "pagamento_cartao",
+
+        valor: valorDaFatura,
+
+        data: dataPagamento,
+        dataPagamento,
+
+        descricao: `Pagamento da fatura ${modalPagar.nome} - ${formatarCompetencia(
+          mes,
+        )}`,
+
+        contaOrigemId: conta.id,
+        contaOrigemNome: conta.nome,
+
+        contaId: conta.id,
+        contaNome: conta.nome,
+
+        cartaoId: modalPagar.id,
+        cartaoNome:
+          modalPagar.nome,
+
+        competencia: mes,
+
+        quantidadeLancamentos:
+          itensDaFatura.length,
+
+        createdAt: agora,
+        updatedAt: agora,
       });
+
+      itensDaFatura.forEach(
+        (lancamento) => {
+          const lancamentoRef = doc(
+            db,
+            "lancamentos",
+            lancamento.id,
+          );
+
+          batch.update(
+            lancamentoRef,
+            {
+              pago: true,
+
+              status: "pago",
+
+              dataPagamento,
+
+              contaPagamentoId:
+                conta.id,
+
+              contaPagamentoNome:
+                conta.nome,
+
+              contaNome: conta.nome,
+
+              formaPagamento:
+                "conta_corrente",
+
+              movimentacaoPagamentoId:
+                movimentacaoRef.id,
+
+              valorOriginal:
+                Number(
+                  (
+                    lancamento as Lancamento & {
+                      valorOriginal?: number;
+                    }
+                  ).valorOriginal ??
+                    lancamento.valor ??
+                    0,
+                ),
+
+              valorPagoAcumulado:
+                Number(
+                  (
+                    lancamento as Lancamento & {
+                      valorOriginal?: number;
+                    }
+                  ).valorOriginal ??
+                    lancamento.valor ??
+                    0,
+                ),
+
+              updatedAt: agora,
+            },
+          );
+        },
+      );
+
+      await batch.commit();
 
       setModalPagar(null);
       setContaPagamentoId("");
     } catch (error) {
-      alert(error instanceof Error ? error.message : "Erro ao pagar fatura.");
+      console.error(
+        "Erro ao pagar fatura:",
+        error,
+      );
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Erro ao pagar fatura.",
+      );
     } finally {
       setSalvando(false);
     }
@@ -1097,17 +1282,122 @@ export default function CartoesPage() {
 
         <div className="row g-3">
           {cartoes.map((cartao) => {
-            const lancamentosDoMes = lancamentos.filter(
-              (lancamento) =>
-                obterCartaoId(lancamento) === cartao.id &&
-                obterCompetenciaLancamento(lancamento) === mes,
-            );
-            const fatura = lancamentosDoMes.reduce(
-              (total, lancamento) => total + Number(lancamento.valor || 0),
-              0,
-            );
-            const disponivel = calcularLimiteDisponivel(cartao, lancamentos);
-            const totalLancamentos = lancamentosDoMes.length;
+            const todosLancamentosDoMes =
+              obterLancamentosFatura(
+                cartao.id,
+                lancamentos,
+                mes,
+              );
+
+            const lancamentosEmAberto =
+              todosLancamentosDoMes.filter(
+                (lancamento) =>
+                  !Boolean(lancamento.pago) &&
+                  normalizarTexto(
+                    (
+                      lancamento as Lancamento & {
+                        status?: string;
+                      }
+                    ).status,
+                  ) !== "pago",
+              );
+
+            const lancamentosPagos =
+              todosLancamentosDoMes.filter(
+                (lancamento) =>
+                  Boolean(lancamento.pago) ||
+                  normalizarTexto(
+                    (
+                      lancamento as Lancamento & {
+                        status?: string;
+                      }
+                    ).status,
+                  ) === "pago",
+              );
+
+            const valorTotalFatura =
+              todosLancamentosDoMes.reduce(
+                (total, lancamento) =>
+                  total +
+                  Number(
+                    (
+                      lancamento as Lancamento & {
+                        valorOriginal?: number;
+                      }
+                    ).valorOriginal ??
+                      lancamento.valor ??
+                      0,
+                  ),
+                0,
+              );
+
+            const valorPago =
+              lancamentosPagos.reduce(
+                (total, lancamento) =>
+                  total +
+                  Number(
+                    (
+                      lancamento as Lancamento & {
+                        valorOriginal?: number;
+                      }
+                    ).valorOriginal ??
+                      lancamento.valor ??
+                      0,
+                  ),
+                0,
+              );
+
+            const valorEmAberto =
+              lancamentosEmAberto.reduce(
+                (total, lancamento) =>
+                  total +
+                  Number(
+                    lancamento.valor || 0,
+                  ),
+                0,
+              );
+
+            const ultimoPagamento =
+              lancamentosPagos
+                .map(
+                  (lancamento) =>
+                    (
+                      lancamento as LancamentoCartao
+                    ).dataPagamento || "",
+                )
+                .filter(Boolean)
+                .sort((a, b) =>
+                  b.localeCompare(a),
+                )[0] || "";
+
+            const contaPagamento =
+              lancamentosPagos.find(
+                (lancamento) =>
+                  Boolean(
+                    (
+                      lancamento as LancamentoCartao
+                    ).contaPagamentoNome,
+                  ),
+              ) as
+                | LancamentoCartao
+                | undefined;
+
+            const faturaQuitada =
+              todosLancamentosDoMes.length > 0 &&
+              valorEmAberto <= 0;
+
+            const faturaParcial =
+              valorPago > 0 &&
+              valorEmAberto > 0;
+
+            const disponivel =
+              calcularLimiteDisponivel(
+                cartao,
+                lancamentos,
+              );
+
+            const totalLancamentos =
+              todosLancamentosDoMes.length;
 
             return (
               <div className="col-12 col-md-6 col-xl-4" key={cartao.id}>
@@ -1153,21 +1443,96 @@ export default function CartoesPage() {
                       </div>
                     </div>
 
-                    <h5 className="fw-bold mt-3 mb-1">{cartao.nome}</h5>
-                    <small className="text-secondary">
+                    <div className="d-flex flex-wrap align-items-center gap-2 mt-3">
+                      <h5 className="fw-bold mb-0">{cartao.nome}</h5>
+
+                      {faturaQuitada ? (
+                        <span className="badge text-bg-success">
+                          Fatura paga
+                        </span>
+                      ) : faturaParcial ? (
+                        <span className="badge text-bg-info">
+                          Pagamento parcial
+                        </span>
+                      ) : totalLancamentos > 0 ? (
+                        <span className="badge text-bg-warning">
+                          Em aberto
+                        </span>
+                      ) : (
+                        <span className="badge text-bg-light">
+                          Sem fatura
+                        </span>
+                      )}
+                    </div>
+
+                    <small className="text-secondary d-block mt-1">
                       {totalLancamentos} lançamento(s) em {formatarCompetencia(mes)}
                     </small>
 
-                    <div className="row g-2 mt-2">
+                    <div className="row g-3 mt-1">
                       <div className="col-6">
-                        <small className="text-secondary">Total de {formatarCompetencia(mes)}</small>
-                        <strong className="d-block text-danger">{moeda(fatura)}</strong>
+                        <small className="text-secondary d-block">
+                          Valor total
+                        </small>
+                        <strong className="d-block text-danger">
+                          {moeda(valorTotalFatura)}
+                        </strong>
                       </div>
 
                       <div className="col-6">
-                        <small className="text-secondary">Limite disponível</small>
-                        <strong className="d-block text-success">{moeda(disponivel)}</strong>
+                        <small className="text-secondary d-block">
+                          Valor pago
+                        </small>
+                        <strong className="d-block text-success">
+                          {moeda(valorPago)}
+                        </strong>
                       </div>
+
+                      <div className="col-6">
+                        <small className="text-secondary d-block">
+                          Em aberto
+                        </small>
+                        <strong
+                          className={
+                            valorEmAberto > 0
+                              ? "d-block text-warning-emphasis"
+                              : "d-block text-success"
+                          }
+                        >
+                          {moeda(valorEmAberto)}
+                        </strong>
+                      </div>
+
+                      <div className="col-6">
+                        <small className="text-secondary d-block">
+                          Limite disponível
+                        </small>
+                        <strong className="d-block text-success">
+                          {moeda(disponivel)}
+                        </strong>
+                      </div>
+
+                      {ultimoPagamento && (
+                        <div className="col-6">
+                          <small className="text-secondary d-block">
+                            Data do pagamento
+                          </small>
+                          <strong>
+                            {formatarData(ultimoPagamento)}
+                          </strong>
+                        </div>
+                      )}
+
+                      {contaPagamento?.contaPagamentoNome && (
+                        <div className="col-6">
+                          <small className="text-secondary d-block">
+                            Conta usada
+                          </small>
+                          <strong>
+                            {contaPagamento.contaPagamentoNome}
+                          </strong>
+                        </div>
+                      )}
                     </div>
 
                     <hr />
@@ -1196,7 +1561,7 @@ export default function CartoesPage() {
                       <button
                         type="button"
                         className="btn btn-success"
-                        disabled={fatura <= 0}
+                        disabled={valorEmAberto <= 0}
                         onClick={(e) => {
                           e.stopPropagation();
                           setModalPagar(cartao);
@@ -1600,10 +1965,37 @@ export default function CartoesPage() {
       {modalPagar && (
         <Modal titulo={`Pagar fatura - ${modalPagar.nome}`} fechar={() => setModalPagar(null)}>
           <form onSubmit={confirmarPagamentoFatura}>
-            <p className="text-secondary">
-              Valor:{" "}
-              <strong>{moeda(calcularFaturaCartao(modalPagar.id, lancamentos, mes))}</strong>
-            </p>
+            <div className="alert alert-light border">
+              <div className="d-flex justify-content-between gap-3">
+                <span className="text-secondary">
+                  Competência
+                </span>
+
+                <strong>
+                  {formatarCompetencia(mes)}
+                </strong>
+              </div>
+
+              <div className="d-flex justify-content-between gap-3 mt-2">
+                <span className="text-secondary">
+                  Lançamentos em aberto
+                </span>
+
+                <strong>
+                  {lancamentosFaturaAberta.length}
+                </strong>
+              </div>
+
+              <div className="d-flex justify-content-between gap-3 mt-2">
+                <span className="text-secondary">
+                  Valor da fatura
+                </span>
+
+                <strong className="text-danger fs-5">
+                  {moeda(totalFaturaAberta)}
+                </strong>
+              </div>
+            </div>
 
             <label className="form-label">Conta usada no pagamento</label>
             <select
@@ -1620,7 +2012,14 @@ export default function CartoesPage() {
               ))}
             </select>
 
-            <button className="btn btn-success w-100 mt-4" disabled={salvando}>
+            <button
+              className="btn btn-success w-100 mt-4"
+              disabled={
+                salvando ||
+                totalFaturaAberta <= 0 ||
+                lancamentosFaturaAberta.length === 0
+              }
+            >
               {salvando ? "Processando..." : "Confirmar pagamento"}
             </button>
           </form>
@@ -1629,6 +2028,72 @@ export default function CartoesPage() {
     </LayoutApp>
   );
 }
+
+function obterLancamentosFatura(
+  cartaoId: string,
+  lancamentos: Lancamento[],
+  competencia: string,
+) {
+  return lancamentos.filter(
+    (lancamento) => {
+      const item =
+        lancamento as LancamentoCartao;
+
+      return (
+        obterCartaoId(lancamento) ===
+          cartaoId &&
+        obterCompetenciaLancamento(
+          lancamento,
+        ) === competencia &&
+        !Boolean(item.partePaga)
+      );
+    },
+  );
+}
+
+
+function obterLancamentosFaturaAberta(
+  cartaoId: string,
+  lancamentos: Lancamento[],
+  competencia: string,
+) {
+  return lancamentos.filter(
+    (lancamento) => {
+      const item =
+        lancamento as LancamentoCartao;
+
+      const pertenceAoCartao =
+        obterCartaoId(lancamento) ===
+        cartaoId;
+
+      const pertenceACompetencia =
+        obterCompetenciaLancamento(
+          lancamento,
+        ) === competencia;
+
+      const estaEmAberto =
+        !Boolean(lancamento.pago) &&
+        normalizarTexto(
+          (
+            lancamento as Lancamento & {
+              status?: string;
+            }
+          ).status,
+        ) !== "pago";
+
+      const ehRegistroPrincipal =
+        !Boolean(item.partePaga);
+
+      return (
+        pertenceAoCartao &&
+        pertenceACompetencia &&
+        estaEmAberto &&
+        ehRegistroPrincipal
+      );
+    },
+  );
+}
+
 
 function obterCartaoId(lancamento: Lancamento): string {
   const item = lancamento as LancamentoCartao & {

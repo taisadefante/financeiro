@@ -26,6 +26,7 @@ import {
   addDoc,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   onSnapshot,
   query,
@@ -63,6 +64,44 @@ function normalizar(
     )
     .toLowerCase()
     .trim();
+}
+
+function removerCamposUndefined<T>(
+  valor: T,
+): T {
+  if (Array.isArray(valor)) {
+    return valor
+      .filter(
+        (item) => item !== undefined,
+      )
+      .map((item) =>
+        removerCamposUndefined(item),
+      ) as T;
+  }
+
+  if (
+    valor !== null &&
+    typeof valor === "object" &&
+    !(valor instanceof Date)
+  ) {
+    const resultado: Record<
+      string,
+      unknown
+    > = {};
+
+    Object.entries(
+      valor as Record<string, unknown>,
+    ).forEach(([chave, item]) => {
+      if (item === undefined) return;
+
+      resultado[chave] =
+        removerCamposUndefined(item);
+    });
+
+    return resultado as T;
+  }
+
+  return valor;
 }
 
 export default function LancamentosPage() {
@@ -361,6 +400,7 @@ export default function LancamentosPage() {
     );
 
     if (
+      !Number.isFinite(valor) ||
       valor <= 0 ||
       valor > saldo
     ) {
@@ -368,6 +408,9 @@ export default function LancamentosPage() {
         "Informe um valor de pagamento válido.",
       );
     }
+
+    const agora =
+      new Date().toISOString();
 
     if (valor === saldo) {
       await updateDoc(
@@ -378,136 +421,121 @@ export default function LancamentosPage() {
         ),
         {
           valorOriginal: original,
-
           valorPagoAcumulado:
             pagoAnterior + valor,
-
-          updatedAt:
-            new Date().toISOString(),
-        },
-      );
-
-      await pagarLancamento({
-        userId: user.uid,
-
-        lancamento: {
-          ...lancamento,
-
-          valorOriginal: original,
-
-          valorPagoAcumulado:
-            pagoAnterior + valor,
-        } as Lancamento,
-
-        conta,
-
-        dataPagamento,
-
-        formaPagamento,
-      });
-
-      return;
-    }
-
-    const agora =
-      new Date().toISOString();
-
-    await updateDoc(
-      doc(
-        db,
-        "lancamentos",
-        lancamento.id,
-      ),
-      {
-        valor: saldo - valor,
-
-        valorOriginal: original,
-
-        valorPagoAcumulado:
-          pagoAnterior + valor,
-
-        pagamentoParcial: true,
-
-        ultimoPagamentoEm:
-          dataPagamento,
-
-        ultimaContaPagamentoNome:
-          conta.nome,
-
-        ultimaFormaPagamento:
-          formaPagamento,
-
-        updatedAt: agora,
-      },
-    );
-
-    const referenciaParcial =
-      await addDoc(
-        collection(
-          db,
-          "lancamentos",
-        ),
-        {
-          ...lancamento,
-
-          id: undefined,
-
-          descricao: `${lancamento.descricao} — pagamento parcial`,
-
-          valor,
-
-          valorOriginal: valor,
-
-          valorPagoAcumulado: valor,
-
-          pago: false,
-
-          partePaga: true,
-
-          pagamentoParcial: true,
-
-          lancamentoOrigemId:
-            lancamento.id,
-
-          createdAt: agora,
-
           updatedAt: agora,
         },
       );
 
-    try {
-      await pagarLancamento({
+      try {
+        await pagarLancamento({
+          userId: user.uid,
+
+          lancamento: {
+            ...lancamento,
+            valorOriginal: original,
+            valorPagoAcumulado:
+              pagoAnterior + valor,
+          } as Lancamento,
+
+          conta,
+          dataPagamento,
+          formaPagamento,
+        });
+      } catch (erro) {
+        await updateDoc(
+          doc(
+            db,
+            "lancamentos",
+            lancamento.id,
+          ),
+          {
+            valorOriginal:
+              lancamento.valorOriginal ??
+              deleteField(),
+
+            valorPagoAcumulado:
+              pagoAnterior,
+
+            updatedAt:
+              new Date().toISOString(),
+          },
+        );
+
+        throw erro;
+      }
+
+      return;
+    }
+
+    const novoSaldo = saldo - valor;
+    const novoPagoAcumulado =
+      pagoAnterior + valor;
+
+    /*
+     * Nunca envie o campo id para addDoc.
+     * O ID é criado pelo próprio Firestore.
+     */
+    const {
+      id: _idIgnorado,
+      ...dadosOriginais
+    } = lancamento;
+
+    const dadosParciais =
+      removerCamposUndefined({
+        ...dadosOriginais,
+
         userId: user.uid,
 
-        lancamento: {
-          ...lancamento,
+        descricao: `${lancamento.descricao} — pagamento parcial`,
 
-          id: referenciaParcial.id,
+        valor,
 
-          valor,
+        valorOriginal: valor,
 
-          descricao: `${lancamento.descricao} — pagamento parcial`,
+        valorPagoAcumulado: valor,
 
-          partePaga: true,
+        pago: false,
 
-          lancamentoOrigemId:
-            lancamento.id,
-        } as Lancamento,
+        partePaga: true,
 
-        conta,
+        pagamentoParcial: true,
 
-        dataPagamento,
+        lancamentoOrigemId:
+          lancamento.id,
 
-        formaPagamento,
+        dataPagamento: null,
+
+        contaNome: "",
+
+        formaPagamento: "",
+
+        createdAt: agora,
+
+        updatedAt: agora,
       });
-    } catch (erro) {
-      await deleteDoc(
-        doc(
-          db,
-          "lancamentos",
-          referenciaParcial.id,
-        ),
-      );
+
+    let referenciaParcialId:
+      | string
+      | null = null;
+
+    try {
+      /*
+       * A criação fica dentro do try.
+       * Assim, qualquer erro também desfaz
+       * a alteração feita no lançamento original.
+       */
+      const referenciaParcial =
+        await addDoc(
+          collection(
+            db,
+            "lancamentos",
+          ),
+          dadosParciais,
+        );
+
+      referenciaParcialId =
+        referenciaParcial.id;
 
       await updateDoc(
         doc(
@@ -516,15 +544,123 @@ export default function LancamentosPage() {
           lancamento.id,
         ),
         {
-          valor: saldo,
+          valor: novoSaldo,
+
+          valorOriginal: original,
 
           valorPagoAcumulado:
-            pagoAnterior,
+            novoPagoAcumulado,
 
-          pagamentoParcial:
-            pagoAnterior > 0,
+          pagamentoParcial: true,
+
+          ultimoPagamentoEm:
+            dataPagamento,
+
+          ultimaContaPagamentoId:
+            conta.id,
+
+          ultimaContaPagamentoNome:
+            conta.nome,
+
+          ultimaFormaPagamento:
+            formaPagamento,
+
+          updatedAt: agora,
         },
       );
+
+      const lancamentoParcial = {
+        ...dadosParciais,
+        id: referenciaParcial.id,
+      } as unknown as Lancamento;
+
+      await pagarLancamento({
+        userId: user.uid,
+
+        lancamento:
+          lancamentoParcial,
+
+        conta,
+
+        dataPagamento,
+
+        formaPagamento,
+      });
+    } catch (erro) {
+      if (referenciaParcialId) {
+        try {
+          await deleteDoc(
+            doc(
+              db,
+              "lancamentos",
+              referenciaParcialId,
+            ),
+          );
+        } catch (erroExclusao) {
+          console.error(
+            "Não foi possível remover o registro parcial após o erro:",
+            erroExclusao,
+          );
+        }
+      }
+
+      /*
+       * Restaura exatamente o estado anterior
+       * do lançamento principal.
+       */
+      try {
+        await updateDoc(
+          doc(
+            db,
+            "lancamentos",
+            lancamento.id,
+          ),
+          {
+            valor: saldo,
+
+            valorOriginal:
+              lancamento.valorOriginal ??
+              deleteField(),
+
+            valorPagoAcumulado:
+              pagoAnterior,
+
+            pagamentoParcial:
+              Boolean(
+                lancamento.pagamentoParcial ||
+                  pagoAnterior > 0,
+              ),
+
+            ultimoPagamentoEm:
+              lancamento.ultimoPagamentoEm ??
+              deleteField(),
+
+            ultimaContaPagamentoId:
+              (
+                lancamento as LancamentoDetalhado & {
+                  ultimaContaPagamentoId?: string;
+                }
+              ).ultimaContaPagamentoId ??
+              deleteField(),
+
+            ultimaContaPagamentoNome:
+              lancamento.ultimaContaPagamentoNome ??
+              deleteField(),
+
+            ultimaFormaPagamento:
+              lancamento.ultimaFormaPagamento ??
+              deleteField(),
+
+            updatedAt:
+              new Date().toISOString(),
+          },
+        );
+      } catch (erroRollback) {
+        console.error(
+          "Não foi possível restaurar o lançamento original:",
+          erroRollback,
+        );
+      }
 
       throw erro;
     }
