@@ -1,7 +1,6 @@
 "use client";
 
 import LayoutApp from "@/components/LayoutApp";
-import LancamentoRapido from "@/components/LancamentoRapido";
 import { useAuth } from "@/components/AuthProvider";
 import { db } from "@/lib/firebase";
 import { Lancamento, MetaMensal, MovimentacaoFinanceira } from "@/lib/types";
@@ -502,7 +501,6 @@ export default function DashboardPage() {
               Agenda
             </Link>
 
-            <LancamentoRapido />
 
             <input
               type="month"
