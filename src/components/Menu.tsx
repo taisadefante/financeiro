@@ -45,22 +45,31 @@ export default function Menu({
 }: Props) {
   const path = usePathname();
   const router = useRouter();
+
   const [expandido, setExpandido] = useState(false);
   const [mobile, setMobile] = useState(false);
 
   useEffect(() => {
     function atualizar() {
-      setMobile(window.innerWidth < 992);
+      const ehMobile = window.innerWidth < 992;
+      setMobile(ehMobile);
+
+      if (ehMobile) {
+        setExpandido(false);
+      }
     }
 
     atualizar();
     window.addEventListener("resize", atualizar);
 
-    return () => window.removeEventListener("resize", atualizar);
+    return () => {
+      window.removeEventListener("resize", atualizar);
+    };
   }, []);
 
   async function sair() {
     await signOut(auth);
+    setExpandido(false);
     fecharMobile?.();
     router.replace("/login");
   }
@@ -70,6 +79,7 @@ export default function Menu({
     fecharMobile?.();
   }
 
+  const aberto = mobile || expandido;
   const largura = mobile ? 280 : expandido ? 280 : 82;
 
   return (
@@ -88,11 +98,16 @@ export default function Menu({
       )}
 
       <aside
-        onMouseEnter={() => !mobile && setExpandido(true)}
-        onMouseLeave={() => !mobile && setExpandido(false)}
+        onMouseEnter={() => {
+          if (!mobile) setExpandido(true);
+        }}
+        onMouseLeave={() => {
+          if (!mobile) setExpandido(false);
+        }}
         style={{
           width: largura,
           minWidth: largura,
+          maxWidth: largura,
           height: "100vh",
           background: "linear-gradient(180deg,#101828 0%,#111827 100%)",
           color: "white",
@@ -100,20 +115,25 @@ export default function Menu({
           top: 0,
           left: mobile ? (mobileAberto ? 0 : -290) : 0,
           zIndex: 1100,
-          transition: "width .24s ease, min-width .24s ease, left .24s ease",
+          transition:
+            "width .24s ease, min-width .24s ease, max-width .24s ease, left .24s ease",
           boxShadow: "10px 0 30px rgba(15,23,42,.12)",
-          overflow: "hidden",
+          overflowX: "hidden",
+          overflowY: "hidden",
           display: "flex",
           flexDirection: "column",
+          flexShrink: 0,
         }}
       >
         <div
           className="d-flex align-items-center"
           style={{
             height: 78,
+            minHeight: 78,
             padding: "0 20px",
             borderBottom: "1px solid rgba(255,255,255,.08)",
             gap: 12,
+            overflow: "hidden",
           }}
         >
           <div
@@ -128,26 +148,32 @@ export default function Menu({
             <WalletCards size={22} />
           </div>
 
-          <div
-            style={{
-              opacity: mobile || expandido ? 1 : 0,
-              transition: "opacity .2s ease",
-              whiteSpace: "nowrap",
-            }}
-          >
-            <div style={{ fontWeight: 900, fontSize: 18 }}>
-              Meu Financeiro
+          {aberto && (
+            <div
+              style={{
+                minWidth: 0,
+                whiteSpace: "nowrap",
+                overflow: "hidden",
+              }}
+            >
+              <div style={{ fontWeight: 900, fontSize: 18 }}>
+                Meu Financeiro
+              </div>
+              <small style={{ color: "rgba(255,255,255,.58)" }}>
+                Inteligência financeira
+              </small>
             </div>
-            <small style={{ color: "rgba(255,255,255,.58)" }}>
-              Inteligência financeira
-            </small>
-          </div>
+          )}
 
           {mobile && (
             <button
               type="button"
-              className="btn btn-sm ms-auto"
-              style={{ color: "white", background: "rgba(255,255,255,.08)" }}
+              aria-label="Fechar menu"
+              className="btn btn-sm ms-auto flex-shrink-0"
+              style={{
+                color: "white",
+                background: "rgba(255,255,255,.08)",
+              }}
               onClick={fecharMobile}
             >
               <X size={18} />
@@ -156,13 +182,23 @@ export default function Menu({
         </div>
 
         <nav
+          className="menu-navegacao"
           style={{
             flex: 1,
+            minHeight: 0,
             overflowY: "auto",
+            overflowX: "hidden",
             padding: "16px 12px",
           }}
         >
-          <div style={{ display: "grid", gap: 8 }}>
+          <div
+            style={{
+              display: "grid",
+              gap: 8,
+              width: "100%",
+              minWidth: 0,
+            }}
+          >
             {itens.map((item) => {
               const Icon = item.icon;
               const active =
@@ -174,32 +210,47 @@ export default function Menu({
                   key={item.href}
                   href={item.href}
                   onClick={clicarItem}
-                  title={!expandido && !mobile ? item.label : undefined}
-                  style={{ textDecoration: "none", color: "white" }}
+                  title={!aberto ? item.label : undefined}
+                  style={{
+                    textDecoration: "none",
+                    color: "white",
+                    display: "block",
+                    width: "100%",
+                    minWidth: 0,
+                    overflow: "hidden",
+                  }}
                 >
                   <div
                     style={{
+                      width: "100%",
+                      minWidth: 0,
                       minHeight: 48,
                       display: "flex",
                       alignItems: "center",
-                      gap: 13,
-                      padding: "10px 14px",
+                      justifyContent: aberto ? "flex-start" : "center",
+                      gap: aberto ? 13 : 0,
+                      padding: aberto ? "10px 14px" : "10px 0",
                       borderRadius: 14,
                       background: active
                         ? "linear-gradient(135deg,#2563eb,#7c3aed)"
                         : "transparent",
                       whiteSpace: "nowrap",
+                      overflow: "hidden",
                     }}
                   >
                     <Icon size={20} style={{ flexShrink: 0 }} />
-                    <span
-                      style={{
-                        opacity: mobile || expandido ? 1 : 0,
-                        transition: "opacity .2s ease",
-                      }}
-                    >
-                      {item.label}
-                    </span>
+
+                    {aberto && (
+                      <span
+                        style={{
+                          minWidth: 0,
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {item.label}
+                      </span>
+                    )}
                   </div>
                 </Link>
               );
@@ -211,27 +262,60 @@ export default function Menu({
           style={{
             padding: 12,
             borderTop: "1px solid rgba(255,255,255,.08)",
+            overflow: "hidden",
+            flexShrink: 0,
           }}
         >
           <button
             type="button"
             className="btn w-100 d-flex align-items-center"
             onClick={sair}
+            title={!aberto ? "Sair" : undefined}
             style={{
+              width: "100%",
+              minWidth: 0,
               minHeight: 48,
               borderRadius: 14,
               color: "white",
               background: "rgba(255,255,255,.07)",
-              gap: 13,
-              padding: "10px 14px",
-              justifyContent: mobile || expandido ? "flex-start" : "center",
+              gap: aberto ? 13 : 0,
+              padding: aberto ? "10px 14px" : "10px 0",
+              justifyContent: aberto ? "flex-start" : "center",
+              overflow: "hidden",
+              whiteSpace: "nowrap",
             }}
           >
-            <LogOut size={20} />
-            {(mobile || expandido) && <span>Sair</span>}
+            <LogOut size={20} style={{ flexShrink: 0 }} />
+            {aberto && <span>Sair</span>}
           </button>
         </div>
       </aside>
+
+      <style jsx global>{`
+        .menu-navegacao {
+          scrollbar-width: thin;
+          scrollbar-color: rgba(255, 255, 255, 0.18) transparent;
+        }
+
+        .menu-navegacao::-webkit-scrollbar {
+          width: 5px;
+          height: 0;
+        }
+
+        .menu-navegacao::-webkit-scrollbar-track {
+          background: transparent;
+        }
+
+        .menu-navegacao::-webkit-scrollbar-thumb {
+          background: rgba(255, 255, 255, 0.18);
+          border-radius: 999px;
+        }
+
+        .menu-navegacao::-webkit-scrollbar-horizontal {
+          display: none;
+          height: 0;
+        }
+      `}</style>
     </>
   );
 }

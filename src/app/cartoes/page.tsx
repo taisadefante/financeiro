@@ -252,18 +252,38 @@ export default function CartoesPage() {
           nomeCartao,
           lancamento.valor,
           lancamento.data,
+          item.dataCompra,
+          item.competencia,
+          formatarCompetencia(obterCompetenciaLancamento(lancamento)),
         ].join(" ")).includes(termo);
+
+        // A busca por texto é global em todos os meses.
+        // Quando não há texto digitado, os filtros permanecem limitados
+        // ao mês selecionado no topo da página.
+        const buscaTextoAtiva = Boolean(termo);
+
+        const correspondeMes =
+          buscaTextoAtiva ||
+          obterCompetenciaLancamento(lancamento) === mes;
 
         const correspondeCartao =
           !filtroCartaoGlobal || idCartao === filtroCartaoGlobal;
+
         const correspondeCategoria =
           !filtroCategoriaGlobal || lancamento.categoriaId === filtroCategoriaGlobal;
+
+        const dataLancamento = String(
+          item.dataCompra || lancamento.data || "",
+        ).slice(0, 10);
+
         const correspondeDataInicial =
-          !filtroDataInicial || String(lancamento.data || "").slice(0, 10) >= filtroDataInicial;
+          !filtroDataInicial || dataLancamento >= filtroDataInicial;
+
         const correspondeDataFinal =
-          !filtroDataFinal || String(lancamento.data || "").slice(0, 10) <= filtroDataFinal;
+          !filtroDataFinal || dataLancamento <= filtroDataFinal;
 
         return (
+          correspondeMes &&
           correspondeBusca &&
           correspondeCartao &&
           correspondeCategoria &&
@@ -280,6 +300,7 @@ export default function CartoesPage() {
     filtroDataFinal,
     filtroDataInicial,
     lancamentos,
+    mes,
   ]);
 
   const totalGlobalFiltrado = useMemo(
@@ -430,20 +451,90 @@ export default function CartoesPage() {
 
     try {
       if (lancamentoEditando) {
+        const itemEditando = lancamentoEditando as LancamentoCartao;
+        const parcelaAtual = Number(
+          itemEditando.parcelaAtual || itemEditando.numeroParcela || 1,
+        );
+        const totalParcelas = Number(
+          itemEditando.totalParcelas || itemEditando.parcelas || 1,
+        );
+        const grupoParcelamento = itemEditando.grupoParcelamento || "";
         const diaCompra = Number(data.slice(8, 10)) || 1;
+        const agora = new Date().toISOString();
 
-        await updateDoc(doc(db, "lancamentos", lancamentoEditando.id), {
-          descricao: descricao.trim(),
-          valor: Number(valor),
-          categoriaId,
-          categoriaNome: categoria?.nome || "Sem categoria",
-          data: montarDataDaCompetencia(competenciaInicial, diaCompra),
-          dataCompra: data,
-          competencia: competenciaInicial,
-          cartaoId: cartao.id,
-          cartaoNome: cartao.nome,
-          updatedAt: new Date().toISOString(),
-        });
+        const editarParcelamentoInteiro =
+          parcelaAtual === 1 &&
+          totalParcelas > 1 &&
+          Boolean(grupoParcelamento);
+
+        if (editarParcelamentoInteiro) {
+          const parcelasDoGrupo = lancamentos
+            .filter((registro) => {
+              const parcela = registro as LancamentoCartao;
+
+              return (
+                parcela.grupoParcelamento === grupoParcelamento &&
+                obterCartaoId(registro) === obterCartaoId(lancamentoEditando)
+              );
+            })
+            .sort((a, b) => {
+              const parcelaA = a as LancamentoCartao;
+              const parcelaB = b as LancamentoCartao;
+
+              return (
+                Number(parcelaA.parcelaAtual || parcelaA.numeroParcela || 1) -
+                Number(parcelaB.parcelaAtual || parcelaB.numeroParcela || 1)
+              );
+            });
+
+          const confirmarAlteracao = window.confirm(
+            `Você está editando a primeira parcela de um parcelamento com ${parcelasDoGrupo.length} parcela(s). ` +
+              "Deseja aplicar a alteração em todas as parcelas?",
+          );
+
+          if (!confirmarAlteracao) {
+            setSalvando(false);
+            return;
+          }
+
+          await Promise.all(
+            parcelasDoGrupo.map((registro) => {
+              const parcela = registro as LancamentoCartao;
+              const indiceParcela =
+                Number(parcela.parcelaAtual || parcela.numeroParcela || 1) - 1;
+              const competenciaParcela = adicionarMes(
+                competenciaInicial,
+                Math.max(0, indiceParcela),
+              );
+
+              return updateDoc(doc(db, "lancamentos", registro.id), {
+                descricao: descricao.trim(),
+                valor: Number(valor),
+                categoriaId,
+                categoriaNome: categoria?.nome || "Sem categoria",
+                data: montarDataDaCompetencia(competenciaParcela, diaCompra),
+                dataCompra: data,
+                competencia: competenciaParcela,
+                cartaoId: cartao.id,
+                cartaoNome: cartao.nome,
+                updatedAt: agora,
+              });
+            }),
+          );
+        } else {
+          await updateDoc(doc(db, "lancamentos", lancamentoEditando.id), {
+            descricao: descricao.trim(),
+            valor: Number(valor),
+            categoriaId,
+            categoriaNome: categoria?.nome || "Sem categoria",
+            data: montarDataDaCompetencia(competenciaInicial, diaCompra),
+            dataCompra: data,
+            competencia: competenciaInicial,
+            cartaoId: cartao.id,
+            cartaoNome: cartao.nome,
+            updatedAt: agora,
+          });
+        }
       } else if (compraRecorrente) {
         const assinaturaRef = await addDoc(collection(db, "assinaturasCartao"), {
           userId: user.uid,
@@ -570,14 +661,72 @@ export default function CartoesPage() {
   }
 
   async function excluirLancamento(lancamento: Lancamento) {
-    if (!window.confirm(`Excluir o lançamento \"${lancamento.descricao}\"?`)) return;
+    const item = lancamento as LancamentoCartao;
+    const parcelaAtual = Number(item.parcelaAtual || item.numeroParcela || 1);
+    const totalParcelas = Number(item.totalParcelas || item.parcelas || 1);
+    const grupoParcelamento = item.grupoParcelamento || "";
+
+    const excluirParcelamentoInteiro =
+      parcelaAtual === 1 &&
+      totalParcelas > 1 &&
+      Boolean(grupoParcelamento);
+
+    if (excluirParcelamentoInteiro) {
+      const parcelasDoGrupo = lancamentos.filter((registro) => {
+        const parcela = registro as LancamentoCartao;
+
+        return (
+          parcela.grupoParcelamento === grupoParcelamento &&
+          obterCartaoId(registro) === obterCartaoId(lancamento)
+        );
+      });
+
+      const confirmar = window.confirm(
+        `A primeira parcela pertence a um parcelamento com ${parcelasDoGrupo.length} parcela(s). ` +
+          `Deseja excluir todas as parcelas de "${lancamento.descricao}"?`,
+      );
+
+      if (!confirmar) return;
+
+      setSalvando(true);
+
+      try {
+        await Promise.all(
+          parcelasDoGrupo.map((registro) =>
+            deleteDoc(doc(db, "lancamentos", registro.id)),
+          ),
+        );
+      } catch (error) {
+        alert(
+          error instanceof Error
+            ? error.message
+            : "Erro ao excluir o parcelamento.",
+        );
+      } finally {
+        setSalvando(false);
+      }
+
+      return;
+    }
+
+    const confirmar = window.confirm(
+      grupoParcelamento && totalParcelas > 1
+        ? `Excluir somente a parcela ${parcelaAtual}/${totalParcelas} de "${lancamento.descricao}"?`
+        : `Excluir o lançamento "${lancamento.descricao}"?`,
+    );
+
+    if (!confirmar) return;
 
     setSalvando(true);
 
     try {
       await deleteDoc(doc(db, "lancamentos", lancamento.id));
     } catch (error) {
-      alert(error instanceof Error ? error.message : "Erro ao excluir lançamento.");
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Erro ao excluir lançamento.",
+      );
     } finally {
       setSalvando(false);
     }
@@ -687,15 +836,21 @@ export default function CartoesPage() {
                   Filtro de lançamentos dos cartões
                 </h5>
                 <p className="text-secondary mb-0">
-                  Pesquise somente entre os lançamentos vinculados aos cartões cadastrados.
+                  Digite para pesquisar globalmente em todos os meses e cartões cadastrados.
                 </p>
               </div>
 
               <div className="text-xl-end">
                 {filtrosGlobaisAtivos ? (
                   <>
-                    <small className="text-secondary d-block">Total encontrado</small>
-                    <strong className="fs-5 text-danger">{moeda(totalGlobalFiltrado)}</strong>
+                    <small className="text-secondary d-block">
+                      {buscaGlobal.trim()
+                        ? "Total encontrado na busca global"
+                        : `Total encontrado em ${formatarCompetencia(mes)}`}
+                    </small>
+                    <strong className="fs-5 text-danger">
+                      {moeda(totalGlobalFiltrado)}
+                    </strong>
                   </>
                 ) : (
                   <small className="text-secondary">
@@ -710,7 +865,7 @@ export default function CartoesPage() {
                 <label className="form-label">Buscar</label>
                 <input
                   className="form-control"
-                  placeholder="Descrição, categoria, cartão, valor ou data"
+                  placeholder="Descrição, categoria, cartão, valor, data ou mês"
                   value={buscaGlobal}
                   onChange={(e) => setBuscaGlobal(e.target.value)}
                 />
@@ -775,7 +930,10 @@ export default function CartoesPage() {
               <>
                 <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
                   <small className="text-secondary">
-                    {lancamentosGlobaisFiltrados.length} lançamento(s) encontrado(s)
+                    {lancamentosGlobaisFiltrados.length} lançamento(s) encontrado(s){" "}
+                    {buscaGlobal.trim()
+                      ? "em todos os meses"
+                      : `em ${formatarCompetencia(mes)}`}
                   </small>
                   <button
                     type="button"
@@ -794,6 +952,7 @@ export default function CartoesPage() {
                         <th>Cartão</th>
                         <th>Descrição</th>
                         <th>Categoria</th>
+                        <th>Fatura</th>
                         <th>Parcela</th>
                         <th className="text-end">Valor</th>
                         <th className="text-end">Ações</th>
@@ -832,6 +991,11 @@ export default function CartoesPage() {
                               </div>
                             </td>
                             <td>{lancamento.categoriaNome || "Sem categoria"}</td>
+                            <td className="text-nowrap">
+                              {formatarCompetencia(
+                                obterCompetenciaLancamento(lancamento),
+                              )}
+                            </td>
                             <td>
                               {parcelaAtual && totalParcelas
                                 ? `${parcelaAtual}/${totalParcelas}`
@@ -845,7 +1009,17 @@ export default function CartoesPage() {
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-outline-primary"
-                                  title="Editar lançamento"
+                                  title={
+                                    Number(
+                                      item.parcelaAtual || item.numeroParcela || 1,
+                                    ) === 1 &&
+                                    Number(
+                                      item.totalParcelas || item.parcelas || 1,
+                                    ) > 1 &&
+                                    Boolean(item.grupoParcelamento)
+                                      ? "Editar todas as parcelas"
+                                      : "Editar somente esta parcela"
+                                  }
                                   onClick={() => abrirEdicaoLancamento(lancamento)}
                                 >
                                   <Pencil size={15} />
@@ -864,7 +1038,17 @@ export default function CartoesPage() {
                                 <button
                                   type="button"
                                   className="btn btn-sm btn-outline-danger"
-                                  title="Excluir lançamento"
+                                  title={
+                                    Number(
+                                      item.parcelaAtual || item.numeroParcela || 1,
+                                    ) === 1 &&
+                                    Number(
+                                      item.totalParcelas || item.parcelas || 1,
+                                    ) > 1 &&
+                                    Boolean(item.grupoParcelamento)
+                                      ? "Excluir todas as parcelas"
+                                      : "Excluir somente esta parcela"
+                                  }
                                   disabled={salvando}
                                   onClick={() => void excluirLancamento(lancamento)}
                                 >
@@ -878,12 +1062,32 @@ export default function CartoesPage() {
 
                       {lancamentosGlobaisFiltrados.length === 0 && (
                         <tr>
-                          <td colSpan={7} className="text-center text-secondary py-5">
-                            Nenhum lançamento encontrado com os filtros informados.
+                          <td colSpan={8} className="text-center text-secondary py-5">
+                            {buscaGlobal.trim()
+                              ? "Nenhum lançamento encontrado na busca global."
+                              : `Nenhum lançamento encontrado em ${formatarCompetencia(
+                                  mes,
+                                )} com os filtros informados.`}
                           </td>
                         </tr>
                       )}
                     </tbody>
+
+                    {lancamentosGlobaisFiltrados.length > 0 && (
+                      <tfoot>
+                        <tr className="table-light border-top">
+                          <td colSpan={6} className="fw-bold text-end py-3">
+                            {buscaGlobal.trim()
+                              ? "TOTAL DA BUSCA GLOBAL"
+                              : `TOTAL DE ${formatarCompetencia(mes)}`}
+                          </td>
+                          <td className="text-end fw-bold text-danger fs-6 py-3">
+                            {moeda(totalGlobalFiltrado)}
+                          </td>
+                          <td />
+                        </tr>
+                      </tfoot>
+                    )}
                   </table>
                 </div>
               </>
