@@ -3,7 +3,7 @@
 import LayoutApp from "@/components/LayoutApp";
 import { useAuth } from "@/components/AuthProvider";
 import { db } from "@/lib/firebase";
-import { Lancamento } from "@/lib/types";
+import { Cartao, Lancamento } from "@/lib/types";
 import { moeda } from "@/lib/utils";
 import { collection, onSnapshot, query, where } from "firebase/firestore";
 import { useEffect, useMemo, useState } from "react";
@@ -103,14 +103,51 @@ function nomeCartao(lancamento: LancamentoRelatorio) {
   );
 }
 
+function deveIgnorarCartao(nome: string | undefined | null) {
+  return normalizar(nome) === "diversos";
+}
+
+function obterCartaoId(lancamento: LancamentoRelatorio) {
+  return lancamento.cartaoId || lancamento.cartao?.id || "";
+}
+
 function agruparPorCartao(
   lancamentos: LancamentoRelatorio[],
+  cartoesCadastrados: Cartao[],
   ano: number,
 ): LinhaRelatorio[] {
-  const mapa = new Map<string, number[]>();
+  const cartoesValidos = new Map(
+    cartoesCadastrados
+      .filter((cartao) => !deveIgnorarCartao(cartao.nome))
+      .map((cartao) => [cartao.id, cartao]),
+  );
+
+  const mapa = new Map<
+    string,
+    {
+      nome: string;
+      valores: number[];
+    }
+  >();
 
   lancamentos.forEach((lancamento) => {
     if (!ehLancamentoCartao(lancamento) || ehReceita(lancamento)) return;
+
+    const cartaoId = obterCartaoId(lancamento);
+    const cartaoCadastrado = cartoesValidos.get(cartaoId);
+
+    // Somente cartões ainda cadastrados entram no relatório.
+    // "Diversos", cartões excluídos e registros não identificados ficam de fora.
+    if (!cartaoCadastrado) return;
+
+    const nomeDoLancamento = nomeCartao(lancamento);
+
+    if (
+      deveIgnorarCartao(nomeDoLancamento) ||
+      deveIgnorarCartao(cartaoCadastrado.nome)
+    ) {
+      return;
+    }
 
     const competencia = obterCompetencia(lancamento);
     if (!competencia.startsWith(`${ano}-`)) return;
@@ -118,14 +155,20 @@ function agruparPorCartao(
     const mes = Number(competencia.slice(5, 7));
     if (mes < 1 || mes > 12) return;
 
-    const cartao = nomeCartao(lancamento);
-    const valores = mapa.get(cartao) || Array(12).fill(0);
-    valores[mes - 1] += Math.abs(Number(lancamento.valor) || 0);
-    mapa.set(cartao, valores);
+    const grupoAtual = mapa.get(cartaoId) || {
+      nome: cartaoCadastrado.nome?.trim() || nomeDoLancamento,
+      valores: Array(12).fill(0),
+    };
+
+    grupoAtual.valores[mes - 1] += Math.abs(
+      Number(lancamento.valor) || 0,
+    );
+
+    mapa.set(cartaoId, grupoAtual);
   });
 
-  return Array.from(mapa.entries())
-    .map(([nome, valores]) => ({
+  return Array.from(mapa.values())
+    .map(({ nome, valores }) => ({
       nome,
       valores,
       total: valores.reduce((soma, valor) => soma + valor, 0),
@@ -169,19 +212,28 @@ export default function Relatorios() {
   const anoAtual = new Date().getFullYear();
   const [ano, setAno] = useState(anoAtual);
   const [lista, setLista] = useState<LancamentoRelatorio[]>([]);
-  const [carregando, setCarregando] = useState(true);
+  const [cartoes, setCartoes] = useState<Cartao[]>([]);
+  const [carregandoLancamentos, setCarregandoLancamentos] = useState(true);
+  const [carregandoCartoes, setCarregandoCartoes] = useState(true);
+
+  const carregando = carregandoLancamentos || carregandoCartoes;
 
   useEffect(() => {
     if (!user) {
       setLista([]);
-      setCarregando(false);
+      setCartoes([]);
+      setCarregandoLancamentos(false);
+      setCarregandoCartoes(false);
       return;
     }
 
-    setCarregando(true);
+    const filtroUsuario = where("userId", "==", user.uid);
 
-    return onSnapshot(
-      query(collection(db, "lancamentos"), where("userId", "==", user.uid)),
+    setCarregandoLancamentos(true);
+    setCarregandoCartoes(true);
+
+    const cancelarLancamentos = onSnapshot(
+      query(collection(db, "lancamentos"), filtroUsuario),
       (snapshot) => {
         setLista(
           snapshot.docs.map(
@@ -189,13 +241,39 @@ export default function Relatorios() {
               ({ id: documento.id, ...documento.data() }) as LancamentoRelatorio,
           ),
         );
-        setCarregando(false);
+
+        setCarregandoLancamentos(false);
       },
       (erro) => {
-        console.error("Erro ao carregar relatório:", erro);
-        setCarregando(false);
+        console.error("Erro ao carregar lançamentos do relatório:", erro);
+        setLista([]);
+        setCarregandoLancamentos(false);
       },
     );
+
+    const cancelarCartoes = onSnapshot(
+      query(collection(db, "cartoes"), filtroUsuario),
+      (snapshot) => {
+        setCartoes(
+          snapshot.docs.map(
+            (documento) =>
+              ({ id: documento.id, ...documento.data() }) as Cartao,
+          ),
+        );
+
+        setCarregandoCartoes(false);
+      },
+      (erro) => {
+        console.error("Erro ao carregar cartões do relatório:", erro);
+        setCartoes([]);
+        setCarregandoCartoes(false);
+      },
+    );
+
+    return () => {
+      cancelarLancamentos();
+      cancelarCartoes();
+    };
   }, [user]);
 
   const anosDisponiveis = useMemo(() => {
@@ -223,8 +301,8 @@ export default function Relatorios() {
   );
 
   const cartoesPorNome = useMemo(
-    () => agruparPorCartao(lista, ano),
-    [lista, ano],
+    () => agruparPorCartao(lista, cartoes, ano),
+    [lista, cartoes, ano],
   );
 
   const receitasPorCategoria = useMemo(
@@ -407,7 +485,7 @@ export default function Relatorios() {
                       ))
                     ) : (
                       <LinhaVazia
-                        texto="Nenhum lançamento de cartão encontrado neste ano."
+                        texto="Nenhum lançamento de cartão válido encontrado neste ano. O cartão Diversos não entra no relatório."
                         classe="linha-valores-cartoes"
                       />
                     )}
